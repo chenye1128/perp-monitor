@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>永续合约 3标的监测 · 多模式 + 历史回补回溯</title>
+<title>永续合约 3标的监测 · 高权重 + 8分起录</title>
 <style>
   * { box-sizing:border-box; }
   body { margin:0; background:#0b0e11; color:#eaecef; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:14px; }
@@ -43,7 +43,6 @@
   .dir.long { color:#2ebd85; }
   .score-line { font-size:13px; font-weight:600; color:#d1d4dc; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
   .grade { font-size:11px; padding:2px 8px; border-radius:999px; font-weight:700; border:1px solid transparent; }
-  .grade.obs { color:#9aa4b2; background:#1c232d; border-color:#2a3340; }
   .grade.try { color:#58a6ff; background:#122033; border-color:#1f3a5f; }
   .grade.std { color:#2ebd85; background:#10261e; border-color:#1d4a37; }
   .grade.strong { color:#f0b90b; background:#2a2410; border-color:#5c4a12; }
@@ -83,7 +82,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <div class="title">永续合约 <span>3标的监测</span> · 多模式 + 历史回补</div>
+    <div class="title">永续合约 <span>3标的监测</span> · 高权重 + 8分起录</div>
     <div class="live"><div class="dot" id="liveDot"></div><span id="liveText">连接中...</span></div>
   </div>
 
@@ -97,7 +96,7 @@
 
   <div class="history-wrap">
     <div class="history-head">
-      <div class="history-title">历史信号回溯（7天触达止盈/止损）</div>
+      <div class="history-title">历史信号回溯（仅记录 ≥8.0 分 · 7天触达）</div>
       <div class="history-stats" id="historyStats"></div>
       <button class="clear-btn" id="clearHistory">清空历史</button>
     </div>
@@ -128,15 +127,16 @@ const SYMBOLS = [
 ];
 const UNIQUE_SYMBOLS = [...new Set(SYMBOLS)];
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
-const HISTORY_KEY = 'perp_signal_history_v1';
+const HISTORY_KEY = 'perp_signal_history_v2';
+const MIN_RECORD_SCORE = 8.0;
+const MIN_SHOW_SCORE = 8.0;
 
 const state = {
   targets: [UNIQUE_SYMBOLS[0], UNIQUE_SYMBOLS[1], UNIQUE_SYMBOLS[2]],
   items: [],
   history: [],
   soundOn: false,
-  audioCtx: null,
-  booted: false
+  audioCtx: null
 };
 
 const BOLL_PERIOD=20, BOLL_MULT=2, RSI_PERIOD=14, KDJ_PERIOD=9;
@@ -156,7 +156,11 @@ function calcSR(candles){ if(candles.length<10) return null; const s=candles.sli
 function calcFib(candles){ if(candles.length<30) return null; const s=candles.slice(-30); const high=Math.max(...s.map(c=>c.high)); const low=Math.min(...s.map(c=>c.low)); const diff=high-low; const levels=[0,0.236,0.382,0.5,0.618,0.786,1].map(r=>high-diff*r); return {high, low, levels}; }
 function calcPivot(candles){ if(candles.length<2) return null; const prev=candles[candles.length-2]; const p=(prev.high+prev.low+prev.close)/3; return {p, r1:2*p-prev.low, s1:2*p-prev.high}; }
 
-function getGrade(score){ if(score>=8.5) return {cls:'strong', label:'强信号'}; if(score>=7.5) return {cls:'std', label:'标准'}; if(score>=6.5) return {cls:'try', label:'试单'}; return {cls:'obs', label:'观察'}; }
+function getGrade(score){
+  if(score>=9.5) return {cls:'strong', label:'强信号'};
+  if(score>=8.5) return {cls:'std', label:'标准'};
+  return {cls:'try', label:'试单'};
+}
 
 function recentHighLow(candles, n=5){
   const s = candles.slice(-n);
@@ -165,35 +169,33 @@ function recentHighLow(candles, n=5){
 }
 
 function detectMode(ind, candle, prevCandles){
-  const {rsi,kdj,boll,volRatio,atr,volAvg} = ind;
+  const {rsi,kdj,boll,volRatio,atr,sr,volAvg} = ind;
   const close=candle.close, open=candle.open;
   const body=Math.abs(close-open);
   const upperWick=candle.high-Math.max(open,close);
   const lowerWick=Math.min(open,close)-candle.low;
   const range=Math.max(candle.high-candle.low, 1e-9);
   const atrVal = atr || range;
-
   const volThresh = (volAvg && volAvg < 5000) ? 1.0 : 1.2;
 
   const rl = recentHighLow(prevCandles, 5);
   const prevHigh = rl.high || candle.high;
   const prevLow = rl.low || candle.low;
 
-  // 插针：影线>=0.6，收回>=35%，且伴随RSI极值
-  if(lowerWick/range>=0.6 && close>candle.low+range*0.35 && rsi!==null && rsi<=40) return {mode:'pin_long', type:'long'};
-  if(upperWick/range>=0.6 && close<candle.high-range*0.35 && rsi!==null && rsi>=60) return {mode:'pin_short', type:'short'};
+  const nearSupport = sr && Math.abs(close-sr.support)/sr.support<=0.0012;
+  const nearResistance = sr && Math.abs(close-sr.resistance)/sr.resistance<=0.0012;
 
-  // 假突破反手：用近5根高低点
-  if(prevHigh && candle.high>prevHigh && close<prevHigh && upperWick/range>=0.35) return {mode:'failed_break_short', type:'short'};
-  if(prevLow && candle.low<prevLow && close>prevLow && lowerWick/range>=0.35) return {mode:'failed_break_long', type:'long'};
+  if(lowerWick/range>=0.65 && close>candle.low+range*0.35 && rsi!==null && rsi<=30 && nearSupport) return {mode:'pin_long', type:'long'};
+  if(upperWick/range>=0.65 && close<candle.high-range*0.35 && rsi!==null && rsi>=70 && nearResistance) return {mode:'pin_short', type:'short'};
 
-  // 有效突破
-  if(boll && close>boll.upper && close>open && body>=atrVal*0.4 && volRatio>=volThresh) return {mode:'breakout_long', type:'long'};
-  if(boll && close<boll.lower && close<open && body>=atrVal*0.4 && volRatio>=volThresh) return {mode:'breakout_short', type:'short'};
+  if(prevHigh && candle.high>prevHigh && close<prevHigh && upperWick/range>=0.4 && volRatio>=volThresh) return {mode:'failed_break_short', type:'short'};
+  if(prevLow && candle.low<prevLow && close>prevLow && lowerWick/range>=0.4 && volRatio>=volThresh) return {mode:'failed_break_long', type:'long'};
 
-  // 均值回归：缩量触轨，避免与突破互斥
+  if(boll && close>boll.upper && close>open && body>=atrVal*0.5 && volRatio>=volThresh) return {mode:'breakout_long', type:'long'};
+  if(boll && close<boll.lower && close<open && body>=atrVal*0.5 && volRatio>=volThresh) return {mode:'breakout_short', type:'short'};
+
   if(rsi!==null && rsi>=70 && boll && close>=boll.upper*0.999 && kdj && kdj.j>=100 && volRatio<volThresh) return {mode:'reversion_short', type:'short'};
-  if(rsi!==null && rsi<=35 && boll && close<=boll.lower*1.001 && kdj && kdj.j<=-10 && volRatio<volThresh) return {mode:'reversion_long', type:'long'};
+  if(rsi!==null && rsi<=30 && boll && close<=boll.lower*1.001 && kdj && kdj.j<=-10 && volRatio<volThresh) return {mode:'reversion_long', type:'long'};
 
   return null;
 }
@@ -208,50 +210,57 @@ function buildSignal(ind, candle, mtf15, mtf1h, prevCandles){
 
   const atrVal = atr || Math.max(candle.high-candle.low, 1e-9);
   const atrRatio = atrVal / close;
-  // 横盘直接过滤（插针/突破除外）
   if(atrRatio < 0.0004 && !mode.includes('pin') && !mode.includes('break')) return null;
 
   const volThresh = (volAvg && volAvg < 5000) ? 1.0 : 1.2;
 
-  score += 2;
-  if(mode==='breakout_long' || mode==='breakout_short') reasons.push({text:`有效突破模式`, plus:'+2'});
-  else if(mode.includes('failed_break')) reasons.push({text:`突破失败反手模式`, plus:'+2'});
-  else if(mode.includes('pin')) reasons.push({text:`插针承接模式`, plus:'+2'});
-  else reasons.push({text:`均值回归模式`, plus:'+2'});
+  if(mode==='breakout_long' || mode==='breakout_short'){ score+=3; reasons.push({text:`有效突破模式`, plus:'+3'}); }
+  else if(mode.includes('failed_break')){ score+=3; reasons.push({text:`突破失败反手模式`, plus:'+3'}); }
+  else if(mode.includes('pin')){ score+=2.5; reasons.push({text:`插针承接模式`, plus:'+2.5'}); }
+  else { score+=2; reasons.push({text:`均值回归模式`, plus:'+2'}); }
+
+  // 关键区域只取最高一次，避免支撑/斐波/枢轴重复叠加
+  let zoneBonus = 0;
+  if(type==='short'){
+    if(sr && Math.abs(close-sr.resistance)/sr.resistance<=0.0012) zoneBonus=Math.max(zoneBonus,1.5);
+    if(fib && fib.levels.some(l=>Math.abs(close-l)<= (atr||close*0.001)*0.4)) zoneBonus=Math.max(zoneBonus,1.5);
+    if(pivot && Math.abs(close-pivot.r1)<= (atr||close*0.001)*0.4) zoneBonus=Math.max(zoneBonus,1.5);
+  } else {
+    if(sr && Math.abs(close-sr.support)/sr.support<=0.0012) zoneBonus=Math.max(zoneBonus,1.5);
+    if(fib && fib.levels.some(l=>Math.abs(close-l)<= (atr||close*0.001)*0.4)) zoneBonus=Math.max(zoneBonus,1.5);
+    if(pivot && Math.abs(close-pivot.s1)<= (atr||close*0.001)*0.4) zoneBonus=Math.max(zoneBonus,1.5);
+  }
+  if(zoneBonus>0){ score+=zoneBonus; reasons.push({text:`接近关键支撑/阻力/斐波/枢轴区`, plus:`+${zoneBonus}`}); }
 
   if(type==='short'){
     if(rsi!==null && rsi>=65){ score+=1; reasons.push({text:`1m RSI ${rsi.toFixed(1)} 偏高位`, plus:'+1'}); }
     if(boll && close>=boll.upper*0.995){ score+=1.5; reasons.push({text:`触及布林上轨`, plus:'+1.5'}); }
     if(kdj && kdj.j>=90){ score+=1; reasons.push({text:`KDJ J=${kdj.j.toFixed(1)} 超买区`, plus:'+1'}); }
-    if(sr && Math.abs(close-sr.resistance)/sr.resistance<=0.0012){ score+=1.5; reasons.push({text:`接近阻力位`, plus:'+1.5'}); }
-    if(ema20!==null && ema60!==null && ema20<ema60){ score+=1; reasons.push({text:`EMA20<EMA60 空头趋势`, plus:'+1'}); }
-    if(volRatio>=volThresh){ score+=1.5; reasons.push({text:`成交量放大 ${volRatio.toFixed(1)}x`, plus:'+1.5'}); }
-    if(mtf && mtf.rsi5m>=55){ score+=1.5; reasons.push({text:`5m RSI ${mtf.rsi5m.toFixed(1)} 高位共振`, plus:'+1.5'}); }
-    if(mtf15 && mtf15.trend==='short'){ score+=1; reasons.push({text:`15m 空头方向`, plus:'+1'}); }
-    if(mtf1h && mtf1h.trend==='short'){ score+=1; reasons.push({text:`1h 空头大趋势`, plus:'+1'}); }
+    if(ema20!==null && ema60!==null && ema20<ema60){ score+=1.5; reasons.push({text:`EMA20<EMA60 空头趋势`, plus:'+1.5'}); }
+    if(volRatio>=volThresh){ score+=2; reasons.push({text:`成交量放大 ${volRatio.toFixed(1)}x`, plus:'+2'}); }
+    if(mtf && mtf.rsi5m>=55){ score+=2; reasons.push({text:`5m RSI ${mtf.rsi5m.toFixed(1)} 高位共振`, plus:'+2'}); }
+    if(mtf15 && mtf15.trend==='short'){ score+=1.5; reasons.push({text:`15m 空头方向`, plus:'+1.5'}); }
+    if(mtf1h && mtf1h.trend==='short'){ score+=1.5; reasons.push({text:`1h 空头大趋势`, plus:'+1.5'}); }
     if(close<open){ score+=1; reasons.push({text:`K线收阴确认`, plus:'+1'}); }
-    if(fib && fib.levels.some(l=>Math.abs(close-l)<= (atr||close*0.001)*0.4)){ score+=1.5; reasons.push({text:`接近斐波那契回撤位`, plus:'+1.5'}); }
-    if(pivot && Math.abs(close-pivot.r1)<= (atr||close*0.001)*0.4){ score+=1.5; reasons.push({text:`接近枢轴 R1 阻力`, plus:'+1.5'}); }
-    if(boll){ const pct=(close-boll.lower)/(boll.upper-boll.lower); if(pct>=0.95){ score+=0.5; reasons.push({text:`布林 %B ≥ 0.95`, plus:'+0.5'}); } }
   } else {
-    if(rsi!==null && rsi<=40){ score+=1; reasons.push({text:`1m RSI ${rsi.toFixed(1)} 偏低位`, plus:'+1'}); }
+    if(rsi!==null && rsi<=35){ score+=1; reasons.push({text:`1m RSI ${rsi.toFixed(1)} 偏低位`, plus:'+1'}); }
     if(boll && close<=boll.lower*1.005){ score+=1.5; reasons.push({text:`触及布林下轨`, plus:'+1.5'}); }
     if(kdj && kdj.j<=-5){ score+=1; reasons.push({text:`KDJ J=${kdj.j.toFixed(1)} 超卖区`, plus:'+1'}); }
-    if(sr && Math.abs(close-sr.support)/sr.support<=0.0012){ score+=1.5; reasons.push({text:`接近支撑位`, plus:'+1.5'}); }
-    if(ema20!==null && ema60!==null && ema20>ema60){ score+=1; reasons.push({text:`EMA20>EMA60 多头趋势`, plus:'+1'}); }
-    if(volRatio>=volThresh){ score+=1.5; reasons.push({text:`成交量放大 ${volRatio.toFixed(1)}x`, plus:'+1.5'}); }
-    if(mtf && mtf.rsi5m<=45){ score+=1.5; reasons.push({text:`5m RSI ${mtf.rsi5m.toFixed(1)} 低位共振`, plus:'+1.5'}); }
-    if(mtf15 && mtf15.trend==='long'){ score+=1; reasons.push({text:`15m 多头方向`, plus:'+1'}); }
-    if(mtf1h && mtf1h.trend==='long'){ score+=1; reasons.push({text:`1h 多头大趋势`, plus:'+1'}); }
+    if(ema20!==null && ema60!==null && ema20>ema60){ score+=1.5; reasons.push({text:`EMA20>EMA60 多头趋势`, plus:'+1.5'}); }
+    if(volRatio>=volThresh){ score+=2; reasons.push({text:`成交量放大 ${volRatio.toFixed(1)}x`, plus:'+2'}); }
+    if(mtf && mtf.rsi5m<=45){ score+=2; reasons.push({text:`5m RSI ${mtf.rsi5m.toFixed(1)} 低位共振`, plus:'+2'}); }
+    if(mtf15 && mtf15.trend==='long'){ score+=1.5; reasons.push({text:`15m 多头方向`, plus:'+1.5'}); }
+    if(mtf1h && mtf1h.trend==='long'){ score+=1.5; reasons.push({text:`1h 多头大趋势`, plus:'+1.5'}); }
     if(close>open){ score+=1; reasons.push({text:`K线收阳确认`, plus:'+1'}); }
-    if(fib && fib.levels.some(l=>Math.abs(close-l)<= (atr||close*0.001)*0.4)){ score+=1.5; reasons.push({text:`接近斐波那契回撤位`, plus:'+1.5'}); }
-    if(pivot && Math.abs(close-pivot.s1)<= (atr||close*0.001)*0.4){ score+=1.5; reasons.push({text:`接近枢轴 S1 支撑`, plus:'+1.5'}); }
-    if(boll){ const pct=(close-boll.lower)/(boll.upper-boll.lower); if(pct<=0.05){ score+=0.5; reasons.push({text:`布林 %B ≤ 0.05`, plus:'+0.5'}); } }
   }
 
-  const isSwing = (mtf15 && mtf15.trend && mtf1h && mtf1h.trend) || score >= 8.0;
-  const sl = type==='short' ? close + atrVal*(isSwing?1.5:1.0) : close - atrVal*(isSwing?1.5:1.0);
-  const tp = type==='short' ? close - atrVal*(isSwing?3.0:1.8) : close + atrVal*(isSwing?3.0:1.8);
+  const isSwing = (mtf15 && mtf15.trend && mtf1h && mtf1h.trend) || score >= 9.5;
+  const minPct = isSwing ? 0.006 : 0.0035;
+  const atrDist = atrVal * (isSwing ? 2.0 : 1.5);
+  const dist = Math.max(atrDist, close * minPct);
+  const rr = isSwing ? 2.2 : 1.8;
+  const sl = type==='short' ? close + dist : close - dist;
+  const tp = type==='short' ? close - dist*rr : close + dist*rr;
 
   return {type, score, reasons, sl, tp, mode, isSwing};
 }
@@ -331,7 +340,7 @@ function renderHistory(){
   const body=$('historyBody'), stats=$('historyStats');
   if(!body) return;
   if(!state.history.length){
-    body.innerHTML=`<tr><td colspan="10" style="color:#8b949e;text-align:center;padding:18px 0;">暂无历史信号</td></tr>`;
+    body.innerHTML=`<tr><td colspan="10" style="color:#8b949e;text-align:center;padding:18px 0;">暂无 ≥8.0 分历史信号</td></tr>`;
     if(stats) stats.innerHTML='';
     return;
   }
@@ -373,7 +382,7 @@ function renderPanels(){
     const g=sig?getGrade(sig.score):null;
     const modeLabel=sig?({breakout_long:'突破做多',breakout_short:'突破做空',failed_break_long:'假突破反手多',failed_break_short:'假突破反手空',pin_long:'插针做多',pin_short:'插针做空',reversion_long:'超卖反弹',reversion_short:'超买回落'}[sig.mode]||sig.mode):'';
     const tags=ind?[
-      ['RSI', ind.rsi!==null&&(ind.rsi>=65||ind.rsi<=40)],
+      ['RSI', ind.rsi!==null&&(ind.rsi>=65||ind.rsi<=35)],
       ['布林轨', ind.boll&&(ind.close>=ind.boll.upper*0.995||ind.close<=ind.boll.lower*1.005)],
       ['KDJ', ind.kdj&&(ind.kdj.j>=90||ind.kdj.j<=-5)],
       ['支撑/阻力', sig&&sig.reasons.some(r=>r.text.includes('支撑')||r.text.includes('阻力'))],
@@ -404,7 +413,7 @@ function renderPanels(){
         <div class="ind-card"><div class="ind-label">5m RSI / J</div><div class="ind-value" style="font-size:12px;">${ind&&ind.mtf?`${ind.mtf.rsi5m.toFixed(1)} / ${ind.mtf.kdj5m.j.toFixed(1)}`:'--'}</div></div>
       </div>
       <div class="tags">${tags.map(([name,on])=>`<div class="tag ${on?'active':''}">${name}</div>`).join('')}</div>
-      ${sig?`<div class="signal ${sig.type}">
+      ${sig && sig.score>=MIN_SHOW_SCORE ? `<div class="signal ${sig.type}">
         <div class="signal-head">
           <div class="dir ${sig.type}">${sig.type==='short'?'做空 ↓':'做多 ↑'}</div>
           <div class="score-line">
@@ -419,13 +428,13 @@ function renderPanels(){
           <div class="sl">建议止损<b>${fmt(sig.sl)}</b></div>
         </div>
         <ul class="reasons">${sig.reasons.map(r=>`<li>${r.text} <span style="color:#f0b90b;">(${r.plus})</span></li>`).join('')}</ul>
-      </div>`:`<div class="signal" style="margin-top:12px;color:#8b949e;font-size:12px;">当前未满足触发条件，继续监测中...</div>`}
+      </div>`:`<div class="signal" style="margin-top:12px;color:#8b949e;font-size:12px;">当前未达到 8.0 分值得开单门槛，继续监测中...</div>`}
     </div>`;
   }).join('');
 }
 
 function createTarget(symbol){
-  return { symbol, candles:[], candles5m:[], candles15m:[], candles1h:[], current:null, price:null, open24:null, klineTime:null, ind:null, signal:null, mtf15:null, mtf1h:null, ws1m:null, ws5m:null, ws15m:null, ws1h:null, wsOpen:false, lastSignalCandle:0, lastSignalTime:0 };
+  return { symbol, candles:[], candles5m:[], candles15m:[], candles1h:[], current:null, price:null, open24:null, klineTime:null, ind:null, signal:null, mtf15:null, mtf1h:null, ws1m:null, ws5m:null, ws15m:null, ws1h:null, wsOpen:false, lastSignalCandle:0, lastSignalTime:0, lastAnySignalTime:0 };
 }
 
 function calcTrend(candles){
@@ -466,17 +475,23 @@ function connectTarget(it){
       const ind=getIndicators(it,candle);
       it.ind=ind;
       const sig=buildSignal(ind, candle, it.mtf15, it.mtf1h, prevCandles);
-      if(sig && sig.score>=5.5){
+      if(sig && sig.score>=MIN_RECORD_SCORE){
         if(candle.openTime!==it.lastSignalCandle){
           it.lastSignalCandle=candle.openTime;
           const now=Date.now();
-          if(!(now-it.lastSignalTime<30*60*1000 && it.signal && it.signal.type===sig.type)){
+          const sameDirCooldown = now-it.lastSignalTime < 60*60*1000 && it.signal && it.signal.type===sig.type;
+          const anyDirCooldown = now-it.lastAnySignalTime < 15*60*1000;
+          if(!sameDirCooldown && !anyDirCooldown){
             it.lastSignalTime=now;
+            it.lastAnySignalTime=now;
             it.signal=sig;
             notify(it.symbol,sig);
             pushHistory(it.symbol, sig, candle.close, now);
           }
         }
+      } else if(sig && sig.score < MIN_RECORD_SCORE){
+        // 低分不记录、不提醒；卡片也不展示
+        if(it.signal && it.signal.score < MIN_RECORD_SCORE) it.signal=null;
       } else {
         it.signal=null;
       }
