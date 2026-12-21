@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>币安永续合约 3标的监测 · 高权重 + 8分起录</title>
+<title>币安永续合约 3标的监测 · 高及时性版</title>
 <style>
   * { box-sizing:border-box; }
   body { margin:0; background:#0b0e11; color:#eaecef; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:14px; }
@@ -82,7 +82,7 @@
 <body>
 <div class="app">
   <div class="topbar">
-    <div class="title">币安永续 <span>3标的监测</span> · 高权重 + 8分起录</div>
+    <div class="title">币安永续 <span>3标的监测</span> · 高及时性版</div>
     <div class="live"><div class="dot" id="liveDot"></div><span id="liveText">连接中...</span></div>
   </div>
 
@@ -114,7 +114,7 @@
   </div>
 
   <div class="footer-note">
-    数据来源：币安永续合约 fapi/fstream 1m/5m/15m/1h K线。历史回溯在页面打开时用历史K线回补+实时价格推进，保存于浏览器本地。指标与 TP/SL 仅用于策略演示，不构成投资建议。
+    数据来源：币安永续合约 fapi/fstream 1m/5m/15m/1h K线。高及时性：WS 实时推送 + 2秒 REST 兜底 + 前台恢复立即刷新。历史回溯在页面打开时用历史K线回补+实时价格推进，保存于浏览器本地。仅用于策略演示，不构成投资建议。
   </div>
 </div>
 
@@ -136,7 +136,8 @@ const state = {
   items: [],
   history: [],
   soundOn: false,
-  audioCtx: null
+  audioCtx: null,
+  lastRender: 0
 };
 
 const BOLL_PERIOD=20, BOLL_MULT=2, RSI_PERIOD=14, KDJ_PERIOD=9;
@@ -328,11 +329,8 @@ async function backfillHistoryForSymbol(symbol){
       if(data.length < 1000) break;
     }
   } catch(e) { return; }
-
   allK.sort((a,b)=>a.t-b.t);
-  for(const k of allK){
-    applyTickToHistory(symbol, k.high, k.low, k.close, k.ct);
-  }
+  for(const k of allK){ applyTickToHistory(symbol, k.high, k.low, k.close, k.ct); }
 }
 
 function renderHistory(){
@@ -372,6 +370,13 @@ function renderHistory(){
   }).join('');
 }
 
+function scheduleRender(){
+  const now = Date.now();
+  if(now - state.lastRender < 500) return;
+  state.lastRender = now;
+  renderPanels();
+}
+
 function renderPanels(){
   const wrap=$('panels');
   wrap.innerHTML = state.items.map((it)=>{
@@ -402,6 +407,7 @@ function renderPanels(){
       <div class="change ${chg>=0?'up':'down'}">${fmtPct(chg)}</div>
       <div class="meta">
         <span>K线: <b>${it.klineTime?nowStr(it.klineTime):'--'}</b></span>
+        <span>更新: <b>${it.lastUpdate?nowStr(it.lastUpdate):'--'}</b></span>
         <span>ATR: <b>${ind&&ind.atr?ind.atr.toFixed(2):'--'}</b></span>
         <span>EMA20/60: <b>${ind&&ind.ema20?ind.ema20.toFixed(1):'--'} / ${ind&&ind.ema60?ind.ema60.toFixed(1):'--'}</b></span>
       </div>
@@ -427,13 +433,13 @@ function renderPanels(){
           <div class="sl">建议止损<b>${fmt(sig.sl)}</b></div>
         </div>
         <ul class="reasons">${sig.reasons.map(r=>`<li>${r.text} <span style="color:#f0b90b;">(${r.plus})</span></li>`).join('')}</ul>
-      </div>`:`<div class="signal" style="margin-top:12px;color:#8b949e;font-size:12px;">当前未达到 8.0 分值得开单门槛，继续监测中...</div>`}
+      </div>`:`<div class="signal" style="margin-top:12px;color:#8b949e;font-size:12px;">${ind?'当前未达到 8.0 分值得开单门槛，继续监测中...':'加载历史数据中...'}</div>`}
     </div>`;
   }).join('');
 }
 
 function createTarget(symbol){
-  return { symbol, candles:[], candles5m:[], candles15m:[], candles1h:[], current:null, price:null, open24:null, klineTime:null, ind:null, signal:null, mtf15:null, mtf1h:null, ws1m:null, ws5m:null, ws15m:null, ws1h:null, wsOpen:false, lastSignalCandle:0, lastSignalTime:0, lastAnySignalTime:0 };
+  return { symbol, candles:[], candles5m:[], candles15m:[], candles1h:[], current:null, price:null, open24:null, klineTime:null, lastUpdate:null, ind:null, signal:null, mtf15:null, mtf1h:null, ws1m:null, ws5m:null, ws15m:null, ws1h:null, wsOpen:false, lastSignalCandle:0, lastSignalTime:0, lastAnySignalTime:0, restTimer:null, lastMsgTime:0, watchdogTimer:null };
 }
 
 function calcTrend(candles){
@@ -455,82 +461,165 @@ function getIndicators(it, candle){
   return {boll,rsi,kdj,sr,ema20,ema60,atr,volRatio,volAvg,mtf,fib,pivot,close:candle.close};
 }
 
-function connectTarget(it){
-  const sym = it.symbol.toLowerCase();
-  const ws1m = new WebSocket(`wss://fstream.binance.com/ws/${sym}@kline_1m`);
-  it.ws1m=ws1m;
-  ws1m.onopen=()=>{ it.wsOpen=true; renderPanels(); updateGlobalLive(); };
-  ws1m.onmessage=(ev)=>{
-    const msg=JSON.parse(ev.data);
-    if(!msg.k) return;
-    const k=msg.k;
-    const candle={openTime:k.t,closeTime:k.T,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:k.x};
-    it.price=candle.close; it.current=candle; it.klineTime=candle.openTime;
-    applyTickToHistory(it.symbol, candle.high, candle.low, candle.close, candle.closeTime||Date.now());
-    if(it.candles.length>=20) it.ind=getIndicators(it,candle);
-    if(candle.closed){
-      const prevCandles=it.candles.slice(-6);
-      it.candles.push(candle);
-      if(it.candles.length>300) it.candles.shift();
-      const ind=getIndicators(it,candle);
-      it.ind=ind;
-      const sig=buildSignal(ind, candle, it.mtf15, it.mtf1h, prevCandles);
-      if(sig && sig.score>=MIN_RECORD_SCORE){
-        if(candle.openTime!==it.lastSignalCandle){
-          it.lastSignalCandle=candle.openTime;
-          const now=Date.now();
-          const sameDirCooldown = now-it.lastSignalTime < 60*60*1000 && it.signal && it.signal.type===sig.type;
-          const anyDirCooldown = now-it.lastAnySignalTime < 15*60*1000;
-          if(!sameDirCooldown && !anyDirCooldown){
-            it.lastSignalTime=now;
-            it.lastAnySignalTime=now;
-            it.signal=sig;
-            notify(it.symbol,sig);
-            pushHistory(it.symbol, sig, candle.close, now);
-          }
+function evaluateSignal(it, candle, isClosed){
+  if(it.candles.length < 25) return;
+  const ind = getIndicators(it, candle);
+  it.ind = ind;
+  it.price = candle.close;
+  it.klineTime = candle.openTime;
+  if(isClosed){
+    const prevCandles = it.candles.slice(-6);
+    const sig = buildSignal(ind, candle, it.mtf15, it.mtf1h, prevCandles);
+    if(sig && sig.score >= MIN_RECORD_SCORE){
+      if(candle.openTime !== it.lastSignalCandle){
+        it.lastSignalCandle = candle.openTime;
+        const now = Date.now();
+        const sameDirCooldown = now - it.lastSignalTime < 60*60*1000 && it.signal && it.signal.type === sig.type;
+        const anyDirCooldown = now - it.lastAnySignalTime < 15*60*1000;
+        if(!sameDirCooldown && !anyDirCooldown){
+          it.lastSignalTime = now;
+          it.lastAnySignalTime = now;
+          it.signal = sig;
+          notify(it.symbol, sig);
+          pushHistory(it.symbol, sig, candle.close, now);
         }
-      } else if(sig && sig.score < MIN_RECORD_SCORE){
-        if(it.signal && it.signal.score < MIN_RECORD_SCORE) it.signal=null;
-      } else {
-        it.signal=null;
+      }
+    } else if(sig && sig.score < MIN_RECORD_SCORE){
+      if(it.signal && it.signal.score < MIN_RECORD_SCORE) it.signal = null;
+    } else {
+      it.signal = null;
+    }
+  }
+}
+
+async function fetchKlines(symbol, interval, limit){
+  try{
+    const res = await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${symbol}&interval=${interval}&limit=${limit}`);
+    const data = await res.json();
+    if(!Array.isArray(data)) return [];
+    return data.map(d=>({openTime:d[0], closeTime:d[6], open:parseFloat(d[1]), high:parseFloat(d[2]), low:parseFloat(d[3]), close:parseFloat(d[4]), volume:parseFloat(d[5]), closed:true}));
+  }catch(e){ return []; }
+}
+
+async function restFallback(it){
+  try{
+    const arr = await fetchKlines(it.symbol, '1m', 3);
+    if(arr.length){
+      const lastClosed = arr[arr.length-2];
+      const current = arr[arr.length-1];
+      if(lastClosed && (!it.candles.length || lastClosed.openTime > it.candles[it.candles.length-1].openTime)){
+        it.candles.push(lastClosed);
+        if(it.candles.length>300) it.candles.shift();
+        evaluateSignal(it, lastClosed, true);
+      }
+      if(current){
+        it.current = current;
+        it.price = current.close;
+        it.klineTime = current.openTime;
+        it.lastUpdate = Date.now();
+        evaluateSignal(it, current, false);
       }
     }
-    renderPanels();
-  };
-  ws1m.onclose=()=>{ it.wsOpen=false; renderPanels(); updateGlobalLive(); setTimeout(()=>connectTarget(it),3000); };
-  ws1m.onerror=()=>{ it.wsOpen=false; updateGlobalLive(); };
+    const arr5 = await fetchKlines(it.symbol, '5m', 3);
+    if(arr5.length){
+      const last5 = arr5[arr5.length-2];
+      if(last5 && (!it.candles5m.length || last5.openTime > it.candles5m[it.candles5m.length-1].openTime)){
+        it.candles5m.push(last5);
+        if(it.candles5m.length>120) it.candles5m.shift();
+      }
+    }
+  }catch(e){}
+  scheduleRender();
+}
 
-  const ws5m = new WebSocket(`wss://fstream.binance.com/ws/${sym}@kline_5m`);
-  it.ws5m=ws5m;
-  ws5m.onmessage=(ev)=>{
-    const msg=JSON.parse(ev.data); if(!msg.k) return;
-    const k=msg.k; if(!k.x) return;
-    const candle={openTime:k.t,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:true};
-    it.candles5m.push(candle); if(it.candles5m.length>120) it.candles5m.shift();
+function connectTarget(it){
+  const sym = it.symbol.toLowerCase();
+  const url = `wss://fstream.binance.com/stream?streams=${sym}@kline_1m`;
+  const ws = new WebSocket(url);
+  it.ws1m = ws;
+  ws.onopen = ()=>{ it.wsOpen=true; it.lastMsgTime=Date.now(); renderPanels(); updateGlobalLive(); };
+  ws.onmessage = (ev)=>{
+    let raw = JSON.parse(ev.data);
+    const msg = raw.data || raw;
+    if(!msg.k) return;
+    it.lastMsgTime = Date.now();
+    const k = msg.k;
+    const candle = {openTime:k.t, closeTime:k.T, open:parseFloat(k.o), high:parseFloat(k.h), low:parseFloat(k.l), close:parseFloat(k.c), volume:parseFloat(k.v), closed:k.x};
+    it.price = candle.close;
+    it.current = candle;
+    it.klineTime = candle.openTime;
+    it.lastUpdate = Date.now();
+    applyTickToHistory(it.symbol, candle.high, candle.low, candle.close, candle.closeTime || Date.now());
+    if(k.x){
+      const last = it.candles[it.candles.length-1];
+      if(!last || candle.openTime > last.openTime){
+        it.candles.push(candle);
+        if(it.candles.length>300) it.candles.shift();
+      } else if(last && candle.openTime === last.openTime){
+        it.candles[it.candles.length-1] = candle;
+      }
+      evaluateSignal(it, candle, true);
+    } else {
+      evaluateSignal(it, candle, false);
+    }
+    scheduleRender();
   };
-  ws5m.onclose=()=>{ setTimeout(()=>connectTarget(it),3000); };
+  ws.onclose = ()=>{ it.wsOpen=false; renderPanels(); updateGlobalLive(); setTimeout(()=>connectTarget(it), 1000); };
+  ws.onerror = ()=>{ it.wsOpen=false; updateGlobalLive(); };
 
-  const ws15m = new WebSocket(`wss://fstream.binance.com/ws/${sym}@kline_15m`);
-  it.ws15m=ws15m;
-  ws15m.onmessage=(ev)=>{
-    const msg=JSON.parse(ev.data); if(!msg.k) return;
-    const k=msg.k; if(!k.x) return;
-    const candle={openTime:k.t,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:true};
-    it.candles15m.push(candle); if(it.candles15m.length>120) it.candles15m.shift();
-    it.mtf15=calcTrend(it.candles15m);
+  const ws5 = new WebSocket(`wss://fstream.binance.com/stream?streams=${sym}@kline_5m`);
+  it.ws5m = ws5;
+  ws5.onmessage = (ev)=>{
+    let raw = JSON.parse(ev.data);
+    const msg = raw.data || raw;
+    if(!msg.k) return;
+    const k = msg.k;
+    if(!k.x) return;
+    const candle = {openTime:k.t, closeTime:k.T, open:parseFloat(k.o), high:parseFloat(k.h), low:parseFloat(k.l), close:parseFloat(k.c), volume:parseFloat(k.v), closed:true};
+    it.candles5m.push(candle);
+    if(it.candles5m.length>120) it.candles5m.shift();
   };
-  ws15m.onclose=()=>{ setTimeout(()=>connectTarget(it),3000); };
+  ws5.onclose = ()=>setTimeout(()=>connectTarget(it), 1000);
 
-  const ws1h = new WebSocket(`wss://fstream.binance.com/ws/${sym}@kline_1h`);
-  it.ws1h=ws1h;
-  ws1h.onmessage=(ev)=>{
-    const msg=JSON.parse(ev.data); if(!msg.k) return;
-    const k=msg.k; if(!k.x) return;
-    const candle={openTime:k.t,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:true};
-    it.candles1h.push(candle); if(it.candles1h.length>120) it.candles1h.shift();
-    it.mtf1h=calcTrend(it.candles1h);
+  const ws15 = new WebSocket(`wss://fstream.binance.com/stream?streams=${sym}@kline_15m`);
+  it.ws15m = ws15;
+  ws15.onmessage = (ev)=>{
+    let raw = JSON.parse(ev.data);
+    const msg = raw.data || raw;
+    if(!msg.k) return;
+    const k = msg.k;
+    if(!k.x) return;
+    const candle = {openTime:k.t, closeTime:k.T, open:parseFloat(k.o), high:parseFloat(k.h), low:parseFloat(k.l), close:parseFloat(k.c), volume:parseFloat(k.v), closed:true};
+    it.candles15m.push(candle);
+    if(it.candles15m.length>120) it.candles15m.shift();
+    it.mtf15 = calcTrend(it.candles15m);
   };
-  ws1h.onclose=()=>{ setTimeout(()=>connectTarget(it),3000); };
+  ws15.onclose = ()=>setTimeout(()=>connectTarget(it), 1000);
+
+  const ws1h = new WebSocket(`wss://fstream.binance.com/stream?streams=${sym}@kline_1h`);
+  it.ws1h = ws1h;
+  ws1h.onmessage = (ev)=>{
+    let raw = JSON.parse(ev.data);
+    const msg = raw.data || raw;
+    if(!msg.k) return;
+    const k = msg.k;
+    if(!k.x) return;
+    const candle = {openTime:k.t, closeTime:k.T, open:parseFloat(k.o), high:parseFloat(k.h), low:parseFloat(k.l), close:parseFloat(k.c), volume:parseFloat(k.v), closed:true};
+    it.candles1h.push(candle);
+    if(it.candles1h.length>120) it.candles1h.shift();
+    it.mtf1h = calcTrend(it.candles1h);
+  };
+  ws1h.onclose = ()=>setTimeout(()=>connectTarget(it), 1000);
+
+  if(it.restTimer) clearInterval(it.restTimer);
+  it.restTimer = setInterval(()=>restFallback(it), 2000);
+
+  if(it.watchdogTimer) clearInterval(it.watchdogTimer);
+  it.watchdogTimer = setInterval(()=>{
+    if(it.wsOpen && Date.now() - it.lastMsgTime > 8000){
+      try{ it.ws1m.close(); }catch(e){}
+    }
+  }, 5000);
 }
 
 function updateGlobalLive(){
@@ -576,41 +665,44 @@ function initSelectors(){
 }
 
 async function bootTarget(it){
+  const [c1,c5,c15,c1h] = await Promise.all([
+    fetchKlines(it.symbol, '1m', 120),
+    fetchKlines(it.symbol, '5m', 120),
+    fetchKlines(it.symbol, '15m', 120),
+    fetchKlines(it.symbol, '1h', 120)
+  ]);
+  it.candles = c1;
+  it.candles5m = c5;
+  it.candles15m = c15;
+  it.candles1h = c1h;
+  it.mtf15 = calcTrend(it.candles15m);
+  it.mtf1h = calcTrend(it.candles1h);
   try{
-    const res=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${it.symbol}&interval=1m&limit=120`);
-    const data=await res.json();
-    if(Array.isArray(data)) it.candles=data.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
+    const r = await fetch(`https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${it.symbol}`);
+    const t = await r.json();
+    it.open24 = parseFloat(t.openPrice) || null;
   }catch(e){}
-  try{
-    const res5=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${it.symbol}&interval=5m&limit=120`);
-    const data5=await res5.json();
-    if(Array.isArray(data5)) it.candles5m=data5.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
-  }catch(e){}
-  try{
-    const res15=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${it.symbol}&interval=15m&limit=120`);
-    const data15=await res15.json();
-    if(Array.isArray(data15)){
-      it.candles15m=data15.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
-      it.mtf15=calcTrend(it.candles15m);
-    }
-  }catch(e){}
-  try{
-    const res1h=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${it.symbol}&interval=1h&limit=120`);
-    const data1h=await res1h.json();
-    if(Array.isArray(data1h)){
-      it.candles1h=data1h.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
-      it.mtf1h=calcTrend(it.candles1h);
-    }
-  }catch(e){}
-  try{
-    const r=await fetch(`https://fapi.binance.com/fapi/v1/ticker/24hr?symbol=${it.symbol}`);
-    const t=await r.json();
-    it.open24=parseFloat(t.openPrice)||null;
-  }catch(e){}
-  if(it.candles.length) it.price=it.candles[it.candles.length-1].close;
+  if(it.candles.length){
+    const last = it.candles[it.candles.length-1];
+    it.price = last.close;
+    it.current = last;
+    it.klineTime = last.openTime;
+    it.lastUpdate = Date.now();
+    it.ind = getIndicators(it, last);
+  }
   renderPanels();
   backfillHistoryForSymbol(it.symbol);
   connectTarget(it);
+}
+
+function onVisibilityReturn(){
+  if(document.visibilityState !== 'visible') return;
+  state.items.forEach(it=>{
+    restFallback(it);
+    if(!it.wsOpen){
+      connectTarget(it);
+    }
+  });
 }
 
 function init(){
@@ -622,6 +714,7 @@ function init(){
   state.items.forEach(bootTarget);
   document.body.addEventListener('click',()=>{ state.soundOn=true; }, {once:true});
   if($('clearHistory')) $('clearHistory').onclick=()=>{ state.history=[]; saveHistory(); renderHistory(); };
+  document.addEventListener('visibilitychange', onVisibilityReturn);
 }
 init();
 </script>
