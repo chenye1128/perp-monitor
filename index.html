@@ -1,0 +1,611 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>永续合约 3标的监测 · 多模式 + 历史回补回溯</title>
+<style>
+  * { box-sizing:border-box; }
+  body { margin:0; background:#0b0e11; color:#eaecef; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; font-size:14px; }
+  .app { max-width:980px; margin:0 auto; padding:16px 14px 40px; }
+  .topbar { display:flex; align-items:center; justify-content:space-between; gap:10px; margin-bottom:14px; }
+  .title { font-size:17px; font-weight:700; }
+  .title span { color:#f0b90b; }
+  .live { display:flex; align-items:center; gap:6px; font-size:12px; color:#8b949e; background:#161b22; border:1px solid #222a35; border-radius:20px; padding:5px 10px; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#2ebd85; box-shadow:0 0 8px #2ebd85; }
+  .dot.off { background:#f6465d; box-shadow:0 0 8px #f6465d; }
+  .selectors { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-bottom:14px; }
+  .selector { background:#12161c; border:1px solid #222a35; border-radius:10px; padding:10px; }
+  .selector label { display:block; font-size:11px; color:#8b949e; margin-bottom:6px; }
+  .selector select { width:100%; background:#1c232d; color:#eaecef; border:1px solid #2a3340; border-radius:6px; padding:7px 8px; font-size:13px; }
+  .symbol-panel { background:#12161c; border:1px solid #222a35; border-radius:10px; padding:14px; margin-bottom:14px; }
+  .symbol-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; }
+  .symbol-name { font-size:17px; font-weight:800; color:#f0b90b; }
+  .symbol-price { font-size:26px; font-weight:800; font-variant-numeric:tabular-nums; }
+  .change { font-size:13px; font-weight:600; }
+  .up { color:#2ebd85; }
+  .down { color:#f6465d; }
+  .meta { display:flex; flex-wrap:wrap; gap:12px; color:#8b949e; font-size:12px; margin-top:8px; }
+  .meta b { color:#d1d4dc; }
+  .ind-grid { display:grid; grid-template-columns:repeat(2,1fr); gap:10px; margin-top:12px; }
+  .ind-card { background:#161b22; border:1px solid #222a35; border-radius:8px; padding:9px 10px; }
+  .ind-label { font-size:11px; color:#8b949e; margin-bottom:3px; }
+  .ind-value { font-size:14px; font-weight:700; font-variant-numeric:tabular-nums; }
+  .tags { display:flex; flex-wrap:wrap; gap:7px; margin-top:12px; }
+  .tag { font-size:12px; padding:3px 8px; border-radius:6px; background:#1c232d; border:1px solid #283241; color:#9aa4b2; }
+  .tag.active { color:#f0b90b; border-color:#5c4a12; background:#2a2410; }
+  .signal { margin-top:12px; padding:12px; border-radius:10px; background:#1c232d; border:1px solid #2a3340; }
+  .signal.short { border-left:3px solid #f6465d; }
+  .signal.long { border-left:3px solid #2ebd85; }
+  .signal-head { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+  .dir { font-size:16px; font-weight:800; }
+  .dir.short { color:#f6465d; }
+  .dir.long { color:#2ebd85; }
+  .score-line { font-size:13px; font-weight:600; color:#d1d4dc; display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .grade { font-size:11px; padding:2px 8px; border-radius:999px; font-weight:700; border:1px solid transparent; }
+  .grade.obs { color:#9aa4b2; background:#1c232d; border-color:#2a3340; }
+  .grade.try { color:#58a6ff; background:#122033; border-color:#1f3a5f; }
+  .grade.std { color:#2ebd85; background:#10261e; border-color:#1d4a37; }
+  .grade.strong { color:#f0b90b; background:#2a2410; border-color:#5c4a12; }
+  .mode-pill { font-size:11px; padding:2px 8px; border-radius:6px; background:#122033; color:#58a6ff; border:1px solid #1f3a5f; }
+  .mode-pill.swing { background:#2a2410; color:#f0b90b; border-color:#5c4a12; }
+  .tp-sl { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:10px; }
+  .tp-sl div { background:#12161c; border:1px solid #222a35; border-radius:6px; padding:7px 8px; font-size:12px; color:#8b949e; }
+  .tp-sl b { display:block; margin-top:2px; color:#eaecef; font-size:14px; }
+  .tp-sl .tp b { color:#2ebd85; }
+  .tp-sl .sl b { color:#f6465d; }
+  .reasons { list-style:none; margin:10px 0 0; padding:0; }
+  .reasons li { font-size:12px; line-height:1.75; color:#d1d4dc; padding-left:16px; position:relative; }
+  .reasons li::before { content:"✓"; position:absolute; left:0; color:#8b949e; }
+  .history-wrap { margin-top:22px; background:#12161c; border:1px solid #222a35; border-radius:10px; padding:14px; }
+  .history-head { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+  .history-title { font-size:15px; font-weight:700; }
+  .history-stats { font-size:12px; color:#8b949e; display:flex; gap:10px; flex-wrap:wrap; }
+  .history-stats b { color:#eaecef; }
+  .history-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .history-table th, .history-table td { padding:7px 6px; border-bottom:1px solid #222a35; text-align:left; vertical-align:top; }
+  .history-table th { color:#8b949e; font-weight:600; white-space:nowrap; }
+  .history-table td { color:#d1d4dc; }
+  .res-win { color:#2ebd85; font-weight:700; }
+  .res-lose { color:#f6465d; font-weight:700; }
+  .res-pending { color:#f0b90b; font-weight:700; }
+  .res-timeout { color:#8b949e; font-weight:700; }
+  .clear-btn { background:#1c232d; color:#9aa4b2; border:1px solid #2a3340; border-radius:6px; padding:6px 9px; font-size:12px; }
+  .footer-note { margin-top:18px; font-size:11px; color:#5b6470; line-height:1.7; }
+  @media (max-width:560px) {
+    .selectors { grid-template-columns:1fr; }
+    .ind-grid { grid-template-columns:1fr 1fr; }
+    .tp-sl { grid-template-columns:1fr; }
+    .history-table { font-size:11px; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="topbar">
+    <div class="title">永续合约 <span>3标的监测</span> · 多模式 + 历史回补</div>
+    <div class="live"><div class="dot" id="liveDot"></div><span id="liveText">连接中...</span></div>
+  </div>
+
+  <div class="selectors">
+    <div class="selector"><label>监测对象 1</label><select id="sel0"></select></div>
+    <div class="selector"><label>监测对象 2</label><select id="sel1"></select></div>
+    <div class="selector"><label>监测对象 3</label><select id="sel2"></select></div>
+  </div>
+
+  <div id="panels"></div>
+
+  <div class="history-wrap">
+    <div class="history-head">
+      <div class="history-title">历史信号回溯（7天触达止盈/止损）</div>
+      <div class="history-stats" id="historyStats"></div>
+      <button class="clear-btn" id="clearHistory">清空历史</button>
+    </div>
+    <div style="overflow-x:auto;">
+      <table class="history-table">
+        <thead>
+          <tr>
+            <th>时间</th><th>标的</th><th>方向/模式</th><th>评分</th>
+            <th>开单价</th><th>止盈</th><th>止损</th><th>结果</th><th>触达方式</th><th>耗时</th>
+          </tr>
+        </thead>
+        <tbody id="historyBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="footer-note">
+    数据来源：币安永续合约 1m/5m/15m/1h K线。历史回溯在页面打开时用历史K线回补+实时价格推进，保存于浏览器本地。指标与 TP/SL 仅用于策略演示，不构成投资建议。
+  </div>
+</div>
+
+<script>
+const SYMBOLS = [
+  'BTCUSDT','ETHUSDT','SOLUSDT','DOGEUSDT','ZECUSDT','UNIUSDT','BNBUSDT',
+  'XAUUSDT','NVDUSDT','AMDUSDT','GOOGLUSDT','MUUSDT','SOXLUSDT',
+  'SKHYNIXUSDT','SNDKUSDT','CLUSDT','ANTUSDT','TWSTUSDT','CBRSUSDT',
+  'ZHONGJIUSDT','KORUUSDT'
+];
+const UNIQUE_SYMBOLS = [...new Set(SYMBOLS)];
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const HISTORY_KEY = 'perp_signal_history_v1';
+
+const state = {
+  targets: [UNIQUE_SYMBOLS[0], UNIQUE_SYMBOLS[1], UNIQUE_SYMBOLS[2]],
+  items: [],
+  history: [],
+  soundOn: false,
+  audioCtx: null,
+  booted: false
+};
+
+const BOLL_PERIOD=20, BOLL_MULT=2, RSI_PERIOD=14, KDJ_PERIOD=9;
+const $ = id => document.getElementById(id);
+const fmt = v => (v===null||v===undefined||isNaN(v)) ? '--' : Number(v).toFixed(2);
+const fmtPct = v => `${v>=0?'+':''}${v.toFixed(2)}%`;
+const fmtTime = ts => { const d=new Date(ts), p=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+const nowStr = ts => { const d=new Date(ts), p=n=>String(n).padStart(2,'0'); return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+const fmtDuration = ms => { if(ms<0) return '--'; const m=Math.floor(ms/60000); const h=Math.floor(m/60); const d=Math.floor(h/24); if(d>0) return `${d}天${h%24}时`; if(h>0) return `${h}时${m%60}分`; return `${m}分`; };
+
+function calcBoll(closes){ if(closes.length<BOLL_PERIOD) return null; const s=closes.slice(-BOLL_PERIOD); const ma=s.reduce((a,b)=>a+b,0)/BOLL_PERIOD; const variance=s.reduce((a,b)=>a+(b-ma)**2,0)/BOLL_PERIOD; const std=Math.sqrt(variance); return {mid:ma, upper:ma+BOLL_MULT*std, lower:ma-BOLL_MULT*std, width:(2*BOLL_MULT*std)/ma}; }
+function calcRSI(closes){ if(closes.length<RSI_PERIOD+1) return null; let g=0,l=0; for(let i=closes.length-RSI_PERIOD;i<closes.length;i++){ const d=closes[i]-closes[i-1]; if(d>=0) g+=d; else l-=d; } const ag=g/RSI_PERIOD, al=l/RSI_PERIOD; if(al===0) return 100; return 100-100/(1+ag/al); }
+function calcKDJ(candles){ if(candles.length<KDJ_PERIOD) return null; let k=50,d=50,j=50; for(let i=KDJ_PERIOD-1;i<candles.length;i++){ const slice=candles.slice(i-KDJ_PERIOD+1,i+1); const high=Math.max(...slice.map(c=>c.high)); const low=Math.min(...slice.map(c=>c.low)); const close=candles[i].close; const rsv=high===low?50:((close-low)/(high-low))*100; k=(2/3)*k+(1/3)*rsv; d=(2/3)*d+(1/3)*k; j=3*k-2*d; } return {k,d,j}; }
+function calcEMA(closes, period){ if(closes.length<period) return null; const k=2/(period+1); let ema=closes.slice(0,period).reduce((a,b)=>a+b,0)/period; for(let i=period;i<closes.length;i++) ema=closes[i]*k+ema*(1-k); return ema; }
+function calcATR(candles, period=14){ if(candles.length<period+1) return null; const trs=[]; for(let i=1;i<candles.length;i++){ const c=candles[i], p=candles[i-1]; trs.push(Math.max(c.high-c.low, Math.abs(c.high-p.close), Math.abs(c.low-p.close))); } const s=trs.slice(-period); return s.reduce((a,b)=>a+b,0)/s.length; }
+function calcSR(candles){ if(candles.length<10) return null; const s=candles.slice(-20); const highs=s.map(c=>c.high).sort((a,b)=>b-a); const lows=s.map(c=>c.low).sort((a,b)=>a-b); return {resistance:highs.slice(0,3).reduce((a,b)=>a+b,0)/3, support:lows.slice(0,3).reduce((a,b)=>a+b,0)/3}; }
+function calcFib(candles){ if(candles.length<30) return null; const s=candles.slice(-30); const high=Math.max(...s.map(c=>c.high)); const low=Math.min(...s.map(c=>c.low)); const diff=high-low; const levels=[0,0.236,0.382,0.5,0.618,0.786,1].map(r=>high-diff*r); return {high, low, levels}; }
+function calcPivot(candles){ if(candles.length<2) return null; const prev=candles[candles.length-2]; const p=(prev.high+prev.low+prev.close)/3; return {p, r1:2*p-prev.low, s1:2*p-prev.high}; }
+
+function getGrade(score){ if(score>=8.5) return {cls:'strong', label:'强信号'}; if(score>=7.5) return {cls:'std', label:'标准'}; if(score>=6.5) return {cls:'try', label:'试单'}; return {cls:'obs', label:'观察'}; }
+
+function recentHighLow(candles, n=5){
+  const s = candles.slice(-n);
+  if(!s.length) return {high:null, low:null};
+  return {high: Math.max(...s.map(c=>c.high)), low: Math.min(...s.map(c=>c.low))};
+}
+
+function detectMode(ind, candle, prevCandles){
+  const {rsi,kdj,boll,volRatio,atr,volAvg} = ind;
+  const close=candle.close, open=candle.open;
+  const body=Math.abs(close-open);
+  const upperWick=candle.high-Math.max(open,close);
+  const lowerWick=Math.min(open,close)-candle.low;
+  const range=Math.max(candle.high-candle.low, 1e-9);
+  const atrVal = atr || range;
+
+  const volThresh = (volAvg && volAvg < 5000) ? 1.0 : 1.2;
+
+  const rl = recentHighLow(prevCandles, 5);
+  const prevHigh = rl.high || candle.high;
+  const prevLow = rl.low || candle.low;
+
+  // 插针：影线>=0.6，收回>=35%，且伴随RSI极值
+  if(lowerWick/range>=0.6 && close>candle.low+range*0.35 && rsi!==null && rsi<=40) return {mode:'pin_long', type:'long'};
+  if(upperWick/range>=0.6 && close<candle.high-range*0.35 && rsi!==null && rsi>=60) return {mode:'pin_short', type:'short'};
+
+  // 假突破反手：用近5根高低点
+  if(prevHigh && candle.high>prevHigh && close<prevHigh && upperWick/range>=0.35) return {mode:'failed_break_short', type:'short'};
+  if(prevLow && candle.low<prevLow && close>prevLow && lowerWick/range>=0.35) return {mode:'failed_break_long', type:'long'};
+
+  // 有效突破
+  if(boll && close>boll.upper && close>open && body>=atrVal*0.4 && volRatio>=volThresh) return {mode:'breakout_long', type:'long'};
+  if(boll && close<boll.lower && close<open && body>=atrVal*0.4 && volRatio>=volThresh) return {mode:'breakout_short', type:'short'};
+
+  // 均值回归：缩量触轨，避免与突破互斥
+  if(rsi!==null && rsi>=70 && boll && close>=boll.upper*0.999 && kdj && kdj.j>=100 && volRatio<volThresh) return {mode:'reversion_short', type:'short'};
+  if(rsi!==null && rsi<=35 && boll && close<=boll.lower*1.001 && kdj && kdj.j<=-10 && volRatio<volThresh) return {mode:'reversion_long', type:'long'};
+
+  return null;
+}
+
+function buildSignal(ind, candle, mtf15, mtf1h, prevCandles){
+  const trigger = detectMode(ind, candle, prevCandles);
+  if(!trigger) return null;
+  const {mode, type} = trigger;
+  const {rsi,kdj,boll,sr,ema20,ema60,volRatio,mtf,atr,fib,pivot,volAvg} = ind;
+  const close=candle.close, open=candle.open;
+  const reasons=[]; let score=0;
+
+  const atrVal = atr || Math.max(candle.high-candle.low, 1e-9);
+  const atrRatio = atrVal / close;
+  // 横盘直接过滤（插针/突破除外）
+  if(atrRatio < 0.0004 && !mode.includes('pin') && !mode.includes('break')) return null;
+
+  const volThresh = (volAvg && volAvg < 5000) ? 1.0 : 1.2;
+
+  score += 2;
+  if(mode==='breakout_long' || mode==='breakout_short') reasons.push({text:`有效突破模式`, plus:'+2'});
+  else if(mode.includes('failed_break')) reasons.push({text:`突破失败反手模式`, plus:'+2'});
+  else if(mode.includes('pin')) reasons.push({text:`插针承接模式`, plus:'+2'});
+  else reasons.push({text:`均值回归模式`, plus:'+2'});
+
+  if(type==='short'){
+    if(rsi!==null && rsi>=65){ score+=1; reasons.push({text:`1m RSI ${rsi.toFixed(1)} 偏高位`, plus:'+1'}); }
+    if(boll && close>=boll.upper*0.995){ score+=1.5; reasons.push({text:`触及布林上轨`, plus:'+1.5'}); }
+    if(kdj && kdj.j>=90){ score+=1; reasons.push({text:`KDJ J=${kdj.j.toFixed(1)} 超买区`, plus:'+1'}); }
+    if(sr && Math.abs(close-sr.resistance)/sr.resistance<=0.0012){ score+=1.5; reasons.push({text:`接近阻力位`, plus:'+1.5'}); }
+    if(ema20!==null && ema60!==null && ema20<ema60){ score+=1; reasons.push({text:`EMA20<EMA60 空头趋势`, plus:'+1'}); }
+    if(volRatio>=volThresh){ score+=1.5; reasons.push({text:`成交量放大 ${volRatio.toFixed(1)}x`, plus:'+1.5'}); }
+    if(mtf && mtf.rsi5m>=55){ score+=1.5; reasons.push({text:`5m RSI ${mtf.rsi5m.toFixed(1)} 高位共振`, plus:'+1.5'}); }
+    if(mtf15 && mtf15.trend==='short'){ score+=1; reasons.push({text:`15m 空头方向`, plus:'+1'}); }
+    if(mtf1h && mtf1h.trend==='short'){ score+=1; reasons.push({text:`1h 空头大趋势`, plus:'+1'}); }
+    if(close<open){ score+=1; reasons.push({text:`K线收阴确认`, plus:'+1'}); }
+    if(fib && fib.levels.some(l=>Math.abs(close-l)<= (atr||close*0.001)*0.4)){ score+=1.5; reasons.push({text:`接近斐波那契回撤位`, plus:'+1.5'}); }
+    if(pivot && Math.abs(close-pivot.r1)<= (atr||close*0.001)*0.4){ score+=1.5; reasons.push({text:`接近枢轴 R1 阻力`, plus:'+1.5'}); }
+    if(boll){ const pct=(close-boll.lower)/(boll.upper-boll.lower); if(pct>=0.95){ score+=0.5; reasons.push({text:`布林 %B ≥ 0.95`, plus:'+0.5'}); } }
+  } else {
+    if(rsi!==null && rsi<=40){ score+=1; reasons.push({text:`1m RSI ${rsi.toFixed(1)} 偏低位`, plus:'+1'}); }
+    if(boll && close<=boll.lower*1.005){ score+=1.5; reasons.push({text:`触及布林下轨`, plus:'+1.5'}); }
+    if(kdj && kdj.j<=-5){ score+=1; reasons.push({text:`KDJ J=${kdj.j.toFixed(1)} 超卖区`, plus:'+1'}); }
+    if(sr && Math.abs(close-sr.support)/sr.support<=0.0012){ score+=1.5; reasons.push({text:`接近支撑位`, plus:'+1.5'}); }
+    if(ema20!==null && ema60!==null && ema20>ema60){ score+=1; reasons.push({text:`EMA20>EMA60 多头趋势`, plus:'+1'}); }
+    if(volRatio>=volThresh){ score+=1.5; reasons.push({text:`成交量放大 ${volRatio.toFixed(1)}x`, plus:'+1.5'}); }
+    if(mtf && mtf.rsi5m<=45){ score+=1.5; reasons.push({text:`5m RSI ${mtf.rsi5m.toFixed(1)} 低位共振`, plus:'+1.5'}); }
+    if(mtf15 && mtf15.trend==='long'){ score+=1; reasons.push({text:`15m 多头方向`, plus:'+1'}); }
+    if(mtf1h && mtf1h.trend==='long'){ score+=1; reasons.push({text:`1h 多头大趋势`, plus:'+1'}); }
+    if(close>open){ score+=1; reasons.push({text:`K线收阳确认`, plus:'+1'}); }
+    if(fib && fib.levels.some(l=>Math.abs(close-l)<= (atr||close*0.001)*0.4)){ score+=1.5; reasons.push({text:`接近斐波那契回撤位`, plus:'+1.5'}); }
+    if(pivot && Math.abs(close-pivot.s1)<= (atr||close*0.001)*0.4){ score+=1.5; reasons.push({text:`接近枢轴 S1 支撑`, plus:'+1.5'}); }
+    if(boll){ const pct=(close-boll.lower)/(boll.upper-boll.lower); if(pct<=0.05){ score+=0.5; reasons.push({text:`布林 %B ≤ 0.05`, plus:'+0.5'}); } }
+  }
+
+  const isSwing = (mtf15 && mtf15.trend && mtf1h && mtf1h.trend) || score >= 8.0;
+  const sl = type==='short' ? close + atrVal*(isSwing?1.5:1.0) : close - atrVal*(isSwing?1.5:1.0);
+  const tp = type==='short' ? close - atrVal*(isSwing?3.0:1.8) : close + atrVal*(isSwing?3.0:1.8);
+
+  return {type, score, reasons, sl, tp, mode, isSwing};
+}
+
+function loadHistory(){
+  try { const raw=localStorage.getItem(HISTORY_KEY); if(raw) state.history=JSON.parse(raw); } catch(e){ state.history=[]; }
+}
+function saveHistory(){ try { localStorage.setItem(HISTORY_KEY, JSON.stringify(state.history)); } catch(e){} }
+
+function historyKey(rec){ return `${rec.symbol}|${rec.openTime}|${rec.mode}`; }
+
+function pushHistory(symbol, sig, openPrice, openTime){
+  const key = `${symbol}|${openTime}|${sig.mode}`;
+  if(state.history.some(r => historyKey(r) === key)) return;
+  const rec = {
+    id: Date.now()+Math.random(), symbol, type:sig.type, mode:sig.mode, score:sig.score,
+    openPrice, sl:sig.sl, tp:sig.tp, openTime, isSwing:sig.isSwing,
+    status:'pending', hitType:null, hitPrice:null, hitTime:null
+  };
+  state.history.unshift(rec);
+  if(state.history.length>300) state.history.pop();
+  saveHistory();
+  renderHistory();
+}
+
+function applyTickToHistory(symbol, high, low, price, time){
+  let changed=false;
+  for(const r of state.history){
+    if(r.symbol!==symbol || r.status!=='pending') continue;
+    if(time < r.openTime) continue;
+    if(time - r.openTime > WEEK_MS){ r.status='timeout'; r.hitType='timeout'; changed=true; continue; }
+
+    let hit=null;
+    if(r.type==='long'){
+      const hitTp = high>=r.tp;
+      const hitSl = low<=r.sl;
+      if(hitTp && hitSl){ hit={status:'lose', hitType:'ambiguous_sl_first', price:r.sl}; }
+      else if(hitSl){ hit={status:'lose', hitType:'sl_hit', price:r.sl}; }
+      else if(hitTp){ hit={status:'win', hitType:'tp_hit', price:r.tp}; }
+    } else {
+      const hitTp = low<=r.tp;
+      const hitSl = high>=r.sl;
+      if(hitTp && hitSl){ hit={status:'lose', hitType:'ambiguous_sl_first', price:r.sl}; }
+      else if(hitSl){ hit={status:'lose', hitType:'sl_hit', price:r.sl}; }
+      else if(hitTp){ hit={status:'win', hitType:'tp_hit', price:r.tp}; }
+    }
+    if(hit){ r.status=hit.status; r.hitType=hit.hitType; r.hitPrice=hit.price; r.hitTime=time; changed=true; }
+  }
+  if(changed){ saveHistory(); renderHistory(); }
+}
+
+async function backfillHistoryForSymbol(symbol){
+  const pend = state.history.filter(r=>r.symbol===symbol && r.status==='pending');
+  if(!pend.length) return;
+  const earliest = Math.min(...pend.map(r=>r.openTime));
+  let start = earliest - 60000;
+  let end = Date.now();
+  let allK = [];
+  try {
+    while(start < end){
+      const res = await fetch(`https://api.binance.com/api/v3/klines?symbol=${symbol}&interval=1m&startTime=${start}&endTime=${Math.min(end, start+1000*60*1000-1)}&limit=1000`);
+      const data = await res.json();
+      if(!Array.isArray(data) || !data.length) break;
+      allK = allK.concat(data.map(d=>({t:d[0], ct:d[6], high:parseFloat(d[2]), low:parseFloat(d[3]), close:parseFloat(d[4])})));
+      start = data[data.length-1][6] + 1;
+      if(data.length < 1000) break;
+    }
+  } catch(e) { return; }
+
+  allK.sort((a,b)=>a.t-b.t);
+  for(const k of allK){
+    applyTickToHistory(symbol, k.high, k.low, k.close, k.ct);
+  }
+}
+
+function renderHistory(){
+  const body=$('historyBody'), stats=$('historyStats');
+  if(!body) return;
+  if(!state.history.length){
+    body.innerHTML=`<tr><td colspan="10" style="color:#8b949e;text-align:center;padding:18px 0;">暂无历史信号</td></tr>`;
+    if(stats) stats.innerHTML='';
+    return;
+  }
+  const done=state.history.filter(r=>r.status==='win'||r.status==='lose');
+  const win=state.history.filter(r=>r.status==='win').length;
+  const lose=state.history.filter(r=>r.status==='lose').length;
+  const pending=state.history.filter(r=>r.status==='pending').length;
+  const timeout=state.history.filter(r=>r.status==='timeout').length;
+  const rate=done.length?((win/done.length)*100).toFixed(1):'0.0';
+  if(stats) stats.innerHTML=`总 <b>${state.history.length}</b> · 赢 <b style="color:#2ebd85;">${win}</b> · 输 <b style="color:#f6465d;">${lose}</b> · 待定 <b style="color:#f0b90b;">${pending}</b> · 超时 <b>${timeout}</b> · 胜率 <b>${rate}%</b>`;
+
+  body.innerHTML=state.history.map(r=>{
+    const modeLabel=({breakout_long:'突破多',breakout_short:'突破空',failed_break_long:'假突破多',failed_break_short:'假突破空',pin_long:'插针多',pin_short:'插针空',reversion_long:'超卖多',reversion_short:'超买空'}[r.mode]||r.mode);
+    const resCls=r.status==='win'?'res-win':r.status==='lose'?'res-lose':r.status==='timeout'?'res-timeout':'res-pending';
+    const resText=r.status==='win'?'赢':r.status==='lose'?'输':r.status==='timeout'?'超时':'待定';
+    const hitLabel = r.hitType==='tp_hit'?'止盈':r.hitType==='sl_hit'?'止损':r.hitType==='ambiguous_sl_first'?'同K保守判输':r.hitType==='timeout'?'超时':'--';
+    const dur = r.hitTime ? fmtDuration(r.hitTime - r.openTime) : '--';
+    return `<tr>
+      <td>${fmtTime(r.openTime)}</td>
+      <td>${r.symbol}</td>
+      <td>${r.type==='long'?'做多':'做空'} · ${modeLabel}</td>
+      <td>${Number(r.score).toFixed(1)}</td>
+      <td>${fmt(r.openPrice)}</td>
+      <td style="color:#2ebd85;">${fmt(r.tp)}</td>
+      <td style="color:#f6465d;">${fmt(r.sl)}</td>
+      <td class="${resCls}">${resText}</td>
+      <td>${hitLabel}</td>
+      <td>${dur}</td>
+    </tr>`;
+  }).join('');
+}
+
+function renderPanels(){
+  const wrap=$('panels');
+  wrap.innerHTML = state.items.map((it)=>{
+    const p=it.price;
+    const chg=(p!==null&&it.open24)?((p-it.open24)/it.open24)*100:0;
+    const ind=it.ind, sig=it.signal;
+    const g=sig?getGrade(sig.score):null;
+    const modeLabel=sig?({breakout_long:'突破做多',breakout_short:'突破做空',failed_break_long:'假突破反手多',failed_break_short:'假突破反手空',pin_long:'插针做多',pin_short:'插针做空',reversion_long:'超卖反弹',reversion_short:'超买回落'}[sig.mode]||sig.mode):'';
+    const tags=ind?[
+      ['RSI', ind.rsi!==null&&(ind.rsi>=65||ind.rsi<=40)],
+      ['布林轨', ind.boll&&(ind.close>=ind.boll.upper*0.995||ind.close<=ind.boll.lower*1.005)],
+      ['KDJ', ind.kdj&&(ind.kdj.j>=90||ind.kdj.j<=-5)],
+      ['支撑/阻力', sig&&sig.reasons.some(r=>r.text.includes('支撑')||r.text.includes('阻力'))],
+      ['EMA趋势', ind.ema20!==null&&ind.ema60!==null&&((ind.ema20>ind.ema60)||(ind.ema20<ind.ema60))],
+      ['成交量', ind.volRatio>=1.2],
+      ['5m共振', ind.mtf&&(ind.mtf.rsi5m>=55||ind.mtf.rsi5m<=45)],
+      ['15m方向', it.mtf15&&it.mtf15.trend],
+      ['1h大趋势', it.mtf1h&&it.mtf1h.trend],
+      ['斐波那契', ind.fib&&ind.fib.levels.some(l=>Math.abs(ind.close-l)<=(ind.atr||ind.close*0.001)*0.4)],
+      ['枢轴点', ind.pivot&&(Math.abs(ind.close-ind.pivot.r1)<=(ind.atr||ind.close*0.001)*0.4||Math.abs(ind.close-ind.pivot.s1)<=(ind.atr||ind.close*0.001)*0.4)]
+    ]:[];
+    return `<div class="symbol-panel">
+      <div class="symbol-head">
+        <div class="symbol-name">${it.symbol}</div>
+        <div class="live" style="margin:0;"><div class="dot ${it.wsOpen?'':'off'}"></div><span>${it.wsOpen?'实时':'连接中'}</span></div>
+      </div>
+      <div class="symbol-price">${fmt(p)}</div>
+      <div class="change ${chg>=0?'up':'down'}">${fmtPct(chg)}</div>
+      <div class="meta">
+        <span>K线: <b>${it.klineTime?nowStr(it.klineTime):'--'}</b></span>
+        <span>ATR: <b>${ind&&ind.atr?ind.atr.toFixed(2):'--'}</b></span>
+        <span>EMA20/60: <b>${ind&&ind.ema20?ind.ema20.toFixed(1):'--'} / ${ind&&ind.ema60?ind.ema60.toFixed(1):'--'}</b></span>
+      </div>
+      <div class="ind-grid">
+        <div class="ind-card"><div class="ind-label">1m RSI</div><div class="ind-value">${ind&&ind.rsi!==null?ind.rsi.toFixed(1):'--'}</div></div>
+        <div class="ind-card"><div class="ind-label">KDJ J</div><div class="ind-value">${ind&&ind.kdj?ind.kdj.j.toFixed(1):'--'}</div></div>
+        <div class="ind-card"><div class="ind-label">布林 上/中/下</div><div class="ind-value" style="font-size:12px;">${ind&&ind.boll?`${ind.boll.upper.toFixed(1)} / ${ind.boll.mid.toFixed(1)} / ${ind.boll.lower.toFixed(1)}`:'--'}</div></div>
+        <div class="ind-card"><div class="ind-label">5m RSI / J</div><div class="ind-value" style="font-size:12px;">${ind&&ind.mtf?`${ind.mtf.rsi5m.toFixed(1)} / ${ind.mtf.kdj5m.j.toFixed(1)}`:'--'}</div></div>
+      </div>
+      <div class="tags">${tags.map(([name,on])=>`<div class="tag ${on?'active':''}">${name}</div>`).join('')}</div>
+      ${sig?`<div class="signal ${sig.type}">
+        <div class="signal-head">
+          <div class="dir ${sig.type}">${sig.type==='short'?'做空 ↓':'做多 ↑'}</div>
+          <div class="score-line">
+            <span class="grade ${g.cls}">${g.label}</span>
+            <span class="mode-pill ${sig.isSwing?'swing':''}">${modeLabel} · ${sig.isSwing?'波段1-2d':'短线10m'}</span>
+            评分 ${sig.score.toFixed(1)}
+          </div>
+        </div>
+        <div class="tp-sl">
+          <div>开单价<b>${fmt(it.current?it.current.close:p)}</b></div>
+          <div class="tp">建议止盈<b>${fmt(sig.tp)}</b></div>
+          <div class="sl">建议止损<b>${fmt(sig.sl)}</b></div>
+        </div>
+        <ul class="reasons">${sig.reasons.map(r=>`<li>${r.text} <span style="color:#f0b90b;">(${r.plus})</span></li>`).join('')}</ul>
+      </div>`:`<div class="signal" style="margin-top:12px;color:#8b949e;font-size:12px;">当前未满足触发条件，继续监测中...</div>`}
+    </div>`;
+  }).join('');
+}
+
+function createTarget(symbol){
+  return { symbol, candles:[], candles5m:[], candles15m:[], candles1h:[], current:null, price:null, open24:null, klineTime:null, ind:null, signal:null, mtf15:null, mtf1h:null, ws1m:null, ws5m:null, ws15m:null, ws1h:null, wsOpen:false, lastSignalCandle:0, lastSignalTime:0 };
+}
+
+function calcTrend(candles){
+  if(!candles||candles.length<60) return null;
+  const closes=candles.map(c=>c.close);
+  const ema20=calcEMA(closes,20), ema60=calcEMA(closes,60);
+  return {ema20, ema60, trend: ema20!==null&&ema60!==null?(ema20>ema60?'long':ema20<ema60?'short':'flat'):'flat'};
+}
+
+function getIndicators(it, candle){
+  const closes=it.candles.map(c=>c.close);
+  const boll=calcBoll(closes), rsi=calcRSI(closes), kdj=calcKDJ(it.candles);
+  const sr=calcSR(it.candles), ema20=calcEMA(closes,20), ema60=calcEMA(closes,60);
+  const atr=calcATR(it.candles,14), fib=calcFib(it.candles), pivot=calcPivot(it.candles);
+  const volAvg=it.candles.length>=21?it.candles.slice(-21,-1).reduce((a,c)=>a+c.volume,0)/20:null;
+  const volRatio=volAvg?candle.volume/volAvg:0;
+  let mtf=null;
+  if(it.candles5m.length>=15){ const closes5=it.candles5m.map(c=>c.close); const rsi5m=calcRSI(closes5); const kdj5m=calcKDJ(it.candles5m); if(rsi5m!==null&&kdj5m) mtf={rsi5m,kdj5m}; }
+  return {boll,rsi,kdj,sr,ema20,ema60,atr,volRatio,volAvg,mtf,fib,pivot,close:candle.close};
+}
+
+function connectTarget(it){
+  const ws1m = new WebSocket(`wss://stream.binance.com:9443/ws/${it.symbol.toLowerCase()}@kline_1m`);
+  it.ws1m=ws1m;
+  ws1m.onopen=()=>{ it.wsOpen=true; renderPanels(); updateGlobalLive(); };
+  ws1m.onmessage=(ev)=>{
+    const msg=JSON.parse(ev.data);
+    if(!msg.k) return;
+    const k=msg.k;
+    const candle={openTime:k.t,closeTime:k.T,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:k.x};
+    it.price=candle.close; it.current=candle; it.klineTime=candle.openTime;
+    applyTickToHistory(it.symbol, candle.high, candle.low, candle.close, candle.closeTime||Date.now());
+    if(it.candles.length>=20) it.ind=getIndicators(it,candle);
+    if(candle.closed){
+      const prevCandles=it.candles.slice(-6);
+      it.candles.push(candle);
+      if(it.candles.length>300) it.candles.shift();
+      const ind=getIndicators(it,candle);
+      it.ind=ind;
+      const sig=buildSignal(ind, candle, it.mtf15, it.mtf1h, prevCandles);
+      if(sig && sig.score>=5.5){
+        if(candle.openTime!==it.lastSignalCandle){
+          it.lastSignalCandle=candle.openTime;
+          const now=Date.now();
+          if(!(now-it.lastSignalTime<30*60*1000 && it.signal && it.signal.type===sig.type)){
+            it.lastSignalTime=now;
+            it.signal=sig;
+            notify(it.symbol,sig);
+            pushHistory(it.symbol, sig, candle.close, now);
+          }
+        }
+      } else {
+        it.signal=null;
+      }
+    }
+    renderPanels();
+  };
+  ws1m.onclose=()=>{ it.wsOpen=false; renderPanels(); updateGlobalLive(); setTimeout(()=>connectTarget(it),3000); };
+  ws1m.onerror=()=>{ it.wsOpen=false; updateGlobalLive(); };
+
+  const ws5m = new WebSocket(`wss://stream.binance.com:9443/ws/${it.symbol.toLowerCase()}@kline_5m`);
+  it.ws5m=ws5m;
+  ws5m.onmessage=(ev)=>{
+    const msg=JSON.parse(ev.data); if(!msg.k) return;
+    const k=msg.k; if(!k.x) return;
+    const candle={openTime:k.t,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:true};
+    it.candles5m.push(candle); if(it.candles5m.length>120) it.candles5m.shift();
+  };
+  ws5m.onclose=()=>{ setTimeout(()=>connectTarget(it),3000); };
+
+  const ws15m = new WebSocket(`wss://stream.binance.com:9443/ws/${it.symbol.toLowerCase()}@kline_15m`);
+  it.ws15m=ws15m;
+  ws15m.onmessage=(ev)=>{
+    const msg=JSON.parse(ev.data); if(!msg.k) return;
+    const k=msg.k; if(!k.x) return;
+    const candle={openTime:k.t,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:true};
+    it.candles15m.push(candle); if(it.candles15m.length>120) it.candles15m.shift();
+    it.mtf15=calcTrend(it.candles15m);
+  };
+  ws15m.onclose=()=>{ setTimeout(()=>connectTarget(it),3000); };
+
+  const ws1h = new WebSocket(`wss://stream.binance.com:9443/ws/${it.symbol.toLowerCase()}@kline_1h`);
+  it.ws1h=ws1h;
+  ws1h.onmessage=(ev)=>{
+    const msg=JSON.parse(ev.data); if(!msg.k) return;
+    const k=msg.k; if(!k.x) return;
+    const candle={openTime:k.t,open:parseFloat(k.o),high:parseFloat(k.h),low:parseFloat(k.l),close:parseFloat(k.c),volume:parseFloat(k.v),closed:true};
+    it.candles1h.push(candle); if(it.candles1h.length>120) it.candles1h.shift();
+    it.mtf1h=calcTrend(it.candles1h);
+  };
+  ws1h.onclose=()=>{ setTimeout(()=>connectTarget(it),3000); };
+}
+
+function updateGlobalLive(){
+  const anyOpen=state.items.some(i=>i.wsOpen);
+  const dot=$('liveDot'), txt=$('liveText');
+  if(dot) dot.classList.toggle('off', !anyOpen);
+  if(txt) txt.textContent=anyOpen?'实时监测中':'连接中...';
+}
+
+function playBeep(type){
+  try{
+    if(!state.audioCtx) state.audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+    const ctx=state.audioCtx; if(ctx.state==='suspended') ctx.resume();
+    const o=ctx.createOscillator(), g=ctx.createGain();
+    o.type='sine'; o.frequency.value=type==='short'?660:880;
+    g.gain.setValueAtTime(0.0001,ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.2,ctx.currentTime+0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001,ctx.currentTime+0.25);
+    o.connect(g); g.connect(ctx.destination);
+    o.start(); o.stop(ctx.currentTime+0.28);
+  }catch(e){}
+}
+function notify(symbol, sig){
+  if(state.soundOn) playBeep(sig.type);
+  if('Notification' in window && Notification.permission==='granted'){
+    try{ new Notification(`${symbol} 信号`, {body:`${sig.type==='short'?'做空':'做多'} 评分${sig.score.toFixed(1)}`}); }catch(e){}
+  }
+}
+
+function initSelectors(){
+  ['sel0','sel1','sel2'].forEach((id, idx)=>{
+    const sel=$(id);
+    sel.innerHTML=UNIQUE_SYMBOLS.map(s=>`<option value="${s}">${s}</option>`).join('');
+    sel.value=state.targets[idx];
+    sel.onchange=()=>{
+      const newSym=sel.value;
+      state.targets[idx]=newSym;
+      state.items[idx]=createTarget(newSym);
+      renderPanels();
+      bootTarget(state.items[idx]);
+    };
+  });
+}
+
+async function bootTarget(it){
+  try{
+    const res=await fetch(`https://api.binance.com/api/v3/klines?symbol=${it.symbol}&interval=1m&limit=120`);
+    const data=await res.json();
+    it.candles=data.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
+  }catch(e){}
+  try{
+    const res5=await fetch(`https://api.binance.com/api/v3/klines?symbol=${it.symbol}&interval=5m&limit=120`);
+    const data5=await res5.json();
+    it.candles5m=data5.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
+  }catch(e){}
+  try{
+    const res15=await fetch(`https://api.binance.com/api/v3/klines?symbol=${it.symbol}&interval=15m&limit=120`);
+    const data15=await res15.json();
+    it.candles15m=data15.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
+    it.mtf15=calcTrend(it.candles15m);
+  }catch(e){}
+  try{
+    const res1h=await fetch(`https://api.binance.com/api/v3/klines?symbol=${it.symbol}&interval=1h&limit=120`);
+    const data1h=await res1h.json();
+    it.candles1h=data1h.map(d=>({openTime:d[0],open:parseFloat(d[1]),high:parseFloat(d[2]),low:parseFloat(d[3]),close:parseFloat(d[4]),volume:parseFloat(d[5]),closed:true}));
+    it.mtf1h=calcTrend(it.candles1h);
+  }catch(e){}
+  try{
+    const r=await fetch(`https://api.binance.com/api/v3/ticker/24hr?symbol=${it.symbol}`);
+    const t=await r.json();
+    it.open24=parseFloat(t.openPrice)||null;
+  }catch(e){}
+  if(it.candles.length) it.price=it.candles[it.candles.length-1].close;
+  renderPanels();
+  backfillHistoryForSymbol(it.symbol);
+  connectTarget(it);
+}
+
+function init(){
+  loadHistory();
+  initSelectors();
+  state.items=[createTarget(state.targets[0]), createTarget(state.targets[1]), createTarget(state.targets[2])];
+  renderPanels();
+  renderHistory();
+  state.items.forEach(bootTarget);
+  document.body.addEventListener('click',()=>{ state.soundOn=true; }, {once:true});
+  if($('clearHistory')) $('clearHistory').onclick=()=>{ state.history=[]; saveHistory(); renderHistory(); };
+}
+init();
+</script>
+</body>
+</html>
